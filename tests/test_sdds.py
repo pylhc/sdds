@@ -33,6 +33,29 @@ CURRENT_DIR = pathlib.Path(__file__).parent
 
 
 class TestReadWrite:
+    def test_utf8_string_parameter(self, tmp_file):
+        original = SddsFile(
+            version="SDDS1",
+            description=None,
+            definitions_list=[Parameter(name="unit", type="string")],
+            values_list=["µrad"],
+        )
+        write_sdds(original, tmp_file)
+
+        assert tmp_file.read_bytes().endswith(struct.pack(">i", 5) + "µrad".encode())
+        assert read_sdds(tmp_file).values["unit"] == "µrad"
+
+    def test_utf8_string_array(self, tmp_file):
+        original = SddsFile(
+            version="SDDS1",
+            description=None,
+            definitions_list=[Array(name="labels", type="string")],
+            values_list=[["β", "", "BPM.1"]],
+        )
+        write_sdds(original, tmp_file)
+
+        assert read_sdds(tmp_file).values["labels"] == original.values["labels"]
+
     def test_sdds_write_read_pathlib_input(self, _sdds_file_pathlib, tmp_file):
         original = read_sdds(_sdds_file_pathlib)
         write_sdds(original, tmp_file)
