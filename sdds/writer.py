@@ -84,6 +84,8 @@ def _write_data(names: list[str], sdds_file: SddsFile, outbytes: IO[bytes]) -> N
 
 def _write_parameters(param_gen: Iterable[tuple[Parameter, Any]], outbytes: IO[bytes]):
     for param_def, value in param_gen:
+        if param_def.fixed_value is not None:
+            continue
         if param_def.type == "string":
             _write_string(value, outbytes)
         else:
