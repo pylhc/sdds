@@ -33,6 +33,47 @@ CURRENT_DIR = pathlib.Path(__file__).parent
 
 
 class TestReadWrite:
+    def test_utf8_string_parameter(self, tmp_file):
+        original = SddsFile(
+            version="SDDS1",
+            description=None,
+            definitions_list=[Parameter(name="unit", type="string")],
+            values_list=["µrad"],
+        )
+        write_sdds(original, tmp_file)
+
+        assert tmp_file.read_bytes().endswith(struct.pack(">i", 5) + "µrad".encode())
+        assert read_sdds(tmp_file).values["unit"] == "µrad"
+
+    def test_utf8_string_array(self, tmp_file):
+        original = SddsFile(
+            version="SDDS1",
+            description=None,
+            definitions_list=[Array(name="labels", type="string")],
+            values_list=[["β", "", "BPM.1"]],
+        )
+        write_sdds(original, tmp_file)
+
+        assert read_sdds(tmp_file).values["labels"] == original.values["labels"]
+
+    @pytest.mark.parametrize(("kind", "value"), [("string", "µrad"), ("string", ""), ("long", 0)])
+    def test_fixed_parameter_has_no_page_data(self, tmp_file, kind, value):
+        original = SddsFile(
+            version="SDDS1",
+            description=None,
+            definitions_list=[
+                Parameter(name="constant", type=kind, fixed_value=str(value)),
+                Parameter(name="turns", type="long"),
+            ],
+            values_list=[value, 4],
+        )
+        write_sdds(original, tmp_file)
+
+        assert read_sdds(tmp_file).values == original.values
+        assert tmp_file.read_bytes().endswith(
+            b"&data mode=binary, &end\n" + struct.pack(">ii", 0, 4)
+        )
+
     def test_sdds_write_read_pathlib_input(self, _sdds_file_pathlib, tmp_file):
         original = read_sdds(_sdds_file_pathlib)
         write_sdds(original, tmp_file)

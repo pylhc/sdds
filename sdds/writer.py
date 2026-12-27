@@ -9,7 +9,6 @@ It provides a high-level function to write SDDS files in different formats, and 
 from __future__ import annotations  # For type hints in Python < 3.10
 
 import pathlib
-import struct
 from typing import IO, TYPE_CHECKING, Any
 
 import numpy as np
@@ -85,6 +84,8 @@ def _write_data(names: list[str], sdds_file: SddsFile, outbytes: IO[bytes]) -> N
 
 def _write_parameters(param_gen: Iterable[tuple[Parameter, Any]], outbytes: IO[bytes]):
     for param_def, value in param_gen:
+        if param_def.fixed_value is not None:
+            continue
         if param_def.type == "string":
             _write_string(value, outbytes)
         else:
@@ -120,10 +121,6 @@ def _write_columns(col_gen: Iterable[tuple[Column, Any]], outbytes: IO[bytes]):
 
 
 def _write_string(string: str, outbytes: IO[bytes]):
-    outbytes.write(np.array(len(string), dtype=get_dtype_str("long")).tobytes())
-    outbytes.write(
-        struct.pack(
-            get_dtype_str("string", length=len(string)),
-            string.encode(ENCODING),
-        )
-    )
+    encoded = string.encode(ENCODING)
+    outbytes.write(np.array(len(encoded), dtype=get_dtype_str("long")).tobytes())
+    outbytes.write(encoded)
