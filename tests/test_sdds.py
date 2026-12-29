@@ -268,6 +268,110 @@ class TestAscii:
         assert (data_list[1][3] == np.arange(10, 5, -1)).all()
         assert (data_list[1][4] == np.arange(5, 0, -1)).all()
 
+    @pytest.mark.parametrize(
+        "body",
+        [
+            b"3\n1.0  2.0   3.0\n",
+            b"3\n1.0\t2.0\t3.0\n",
+            b"3\n1.0 2.0\n\n3.0\n",
+        ],
+    )
+    def test_ascii_array_whitespace_delimiters(self, tmp_file, body):
+        tmp_file.write_bytes(
+            b"SDDS1\n"
+            b"&array name=positions, type=float, dimensions=1, &end\n"
+            b"&data mode=ascii, &end\n" + body
+        )
+        result = read_sdds(tmp_file)
+        np.testing.assert_allclose(result.values["positions"], [1.0, 2.0, 3.0])
+
+    def test_ascii_string_array_multiple_spaces_preserves_elements(self, tmp_file):
+        tmp_file.write_bytes(
+            b"SDDS1\n"
+            b"&array name=names, type=string, dimensions=1, &end\n"
+            b"&array name=values, type=float, dimensions=1, &end\n"
+            b"&data mode=ascii, &end\n"
+            b"3\n"
+            b"BPM1  BPM2\n"
+            b"BPM3\n"
+            b"2\n"
+            b"1.5  2.5\n"
+        )
+        result = read_sdds(tmp_file)
+        assert list(result.values["names"]) == ["BPM1", "BPM2", "BPM3"]
+        np.testing.assert_allclose(result.values["values"], [1.5, 2.5])
+
+    def test_ascii_blank_lines_and_indented_comments(self, tmp_file):
+        tmp_file.write_bytes(
+            b"SDDS1\n"
+            b"&parameter name=emptyNote, type=string, &end\n"
+            b"&parameter name=energy, type=double, &end\n"
+            b"&array name=positions, type=float, dimensions=1, &end\n"
+            b"&data mode=ascii, &end\n"
+            b"  ! page number 1\n"
+            b"\n"
+            b"\n"
+            b"6800.5\n"
+            b"\n"
+            b"3\n"
+            b"1.0 2.0 3.0\n"
+        )
+        result = read_sdds(tmp_file)
+        assert result.values["emptyNote"] == ""
+        assert result.values["energy"] == pytest.approx(6800.5)
+        assert result.values["positions"].shape == (3,)
+        np.testing.assert_allclose(result.values["positions"], [1.0, 2.0, 3.0])
+
+    def test_ascii_utf8_and_crlf_decoding(self, tmp_file):
+        content = (
+            "SDDS1\r\n"
+            "&parameter name=unitLabel, type=string, &end\r\n"
+            "&parameter name=turns, type=long, &end\r\n"
+            "&array name=labels, type=string, dimensions=1, &end\r\n"
+            "&data mode=ascii, &end\r\n"
+            "µm\r\n"
+            "42\r\n"
+            "2\r\n"
+            "βx Δs\r\n"
+        ).encode("utf-8")
+        tmp_file.write_bytes(content)
+        result = read_sdds(tmp_file)
+        assert result.values["unitLabel"] == "µm"
+        assert result.values["turns"] == 42
+        assert list(result.values["labels"]) == ["βx", "Δs"]
+
+    def test_ascii_empty_array_followed_by_array(self, tmp_file):
+        tmp_file.write_bytes(
+            b"SDDS1\n"
+            b"&array name=emptyPos, type=float, dimensions=2, &end\n"
+            b"&array name=bunchIds, type=long, dimensions=1, &end\n"
+            b"&data mode=ascii, &end\n"
+            b"0 4\n"
+            b"\n"
+            b"2\n"
+            b"10 20\n"
+        )
+        result = read_sdds(tmp_file)
+        assert result.values["emptyPos"].shape == (0, 4)
+        np.testing.assert_array_equal(result.values["bunchIds"], [10, 20])
+
+    @pytest.mark.parametrize(
+        ("header_dims", "body"),
+        [
+            (2, b"3\n1.0 2.0 3.0\n"),
+            (1, b"-2\n1.0 2.0\n"),
+            (1, b"2\n1.0 2.0 3.0\n"),
+            (1, b"3\n1.0 2.0"),
+        ],
+    )
+    def test_ascii_array_validation_errors(self, tmp_file, header_dims, body):
+        tmp_file.write_bytes(
+            f"SDDS1\n&array name=positions, type=float, dimensions={header_dims}, &end\n"
+            f"&data mode=ascii, &end\n".encode("ascii") + body
+        )
+        with pytest.raises(ValueError):
+            read_sdds(tmp_file)
+
 
 class TestClasses:
     def test_duplicated_entries(self):
