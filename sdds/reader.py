@@ -13,7 +13,7 @@ import os
 import pathlib
 import struct
 import sys
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager
 from functools import partial
 from typing import IO, Any
@@ -270,16 +270,14 @@ def _read_string(inbytes: IO[bytes], str_len: int, endianness: str) -> str:
 
 
 def _read_data_ascii(definitions: list[Definition], inbytes: IO[bytes]) -> list[Any]:
-    def _ascii_generator(ascii_text):
-        yield from ascii_text
+    # Decode text using the package encoding, split lines across LF/CRLF, and strip comments
+    ascii_text = [
+        line
+        for line in inbytes.read().decode(ENCODING).splitlines()
+        if not line.lstrip().startswith("!")
+    ]
 
-    # Convert bytes to ASCII, separate by lines and remove comments
-    ascii_text = [chr(r) for r in inbytes.read()]
-    ascii_text = "".join(ascii_text).split("\n")
-    ascii_text = [line for line in ascii_text if not line.startswith("!")]
-
-    # Get the generator for the text
-    ascii_gen = _ascii_generator(ascii_text)
+    ascii_gen = iter(ascii_text)
 
     # Iterate through every parameters and arrays in the file
     data: list[Any] = []
@@ -294,8 +292,15 @@ def _read_data_ascii(definitions: list[Definition], inbytes: IO[bytes]) -> list[
     return data
 
 
+def _next_nonempty_line(ascii_gen: Iterator[str], context: str) -> str:
+    for line in ascii_gen:
+        if line.strip():
+            return line
+    raise ValueError(f"Unexpected end of file while reading {context}.")
+
+
 def _read_ascii_parameter(
-    ascii_gen: Generator[str, None, None], definition: Parameter
+    ascii_gen: Iterator[str], definition: Parameter
 ) -> str | int | float:
     # Check if we got fixed values, no need to read a line if that's the case
     if definition.fixed_value is not None:
@@ -305,33 +310,68 @@ def _read_ascii_parameter(
             return NUMTYPES_CAST[definition.type](definition.fixed_value)
 
     # No fixed value -> read a line
-    # Strings can be returned without cast
+    # Strings can be returned without cast (an empty line is an empty string)
     if definition.type == "string":
-        return next(ascii_gen)
+        try:
+            return next(ascii_gen)
+        except StopIteration as err:
+            raise ValueError(
+                f"Unexpected end of file while reading ASCII parameter '{definition.name}'."
+            ) from err
 
-    # For other types, a cast is needed
+    # For other types, skip blank separator lines and cast
     if definition.type in NUMTYPES_CAST:
-        return NUMTYPES_CAST[definition.type](next(ascii_gen))
+        return NUMTYPES_CAST[definition.type](
+            _next_nonempty_line(ascii_gen, f"ASCII parameter '{definition.name}'").strip()
+        )
 
     raise TypeError(f"Type {definition.type} for Parameter unsupported")
 
 
-def _read_ascii_array(ascii_gen: Generator[str, None, None], definition: Array) -> np.ndarray:
+def _read_ascii_array(ascii_gen: Iterator[str], definition: Array) -> np.ndarray:
     # Get the number of elements per dimension
-    dimensions = np.array(next(ascii_gen).split(), dtype="int")
+    expected_dims = 1 if definition.dimensions is None else definition.dimensions
+    dimensions = np.array(
+        _next_nonempty_line(ascii_gen, f"ASCII array '{definition.name}' dimensions").split(),
+        dtype="int",
+    )
+    if len(dimensions) != expected_dims:
+        raise ValueError(
+            f"ASCII array '{definition.name}' expects {expected_dims} dimension(s), "
+            f"got {len(dimensions)}."
+        )
+    if np.any(dimensions < 0):
+        raise ValueError(
+            f"ASCII array '{definition.name}' has negative dimension(s): {dimensions.tolist()}."
+        )
+
+    expected_len = int(np.prod(dimensions))
 
     # Get all the data given by the dimensions
     data: list[str] = []
-    while len(data) != np.prod(dimensions):
-        # The values on each line are split by a space
-        data += next(ascii_gen).strip().split(" ")
+    while len(data) < expected_len:
+        try:
+            line = next(ascii_gen)
+        except StopIteration as err:
+            raise ValueError(
+                f"Unexpected end of file while reading ASCII array '{definition.name}': "
+                f"expected {expected_len} element(s), got {len(data)}."
+            ) from err
+        data.extend(line.split())
+
+    if len(data) != expected_len:
+        raise ValueError(
+            f"ASCII array '{definition.name}' has {len(data)} element(s), "
+            f"expected {expected_len}."
+        )
 
     # Cast every object to the correct type
     if definition.type != "string":
         data = list(map(NUMTYPES_CAST[definition.type], data))
 
     # Convert to np.array so that it can be reshaped to reflect the dimensions
-    npdata = np.array(data)
+    dtype = str if definition.type == "string" else NUMTYPES_CAST[definition.type]
+    npdata = np.array(data, dtype=dtype) if not data else np.array(data)
     return npdata.reshape(dimensions)
 
 
